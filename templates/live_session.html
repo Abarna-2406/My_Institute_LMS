@@ -148,6 +148,7 @@ async function startMeeting() {
     };
     if (jitsiCfg.jwt) options.jwt = jitsiCfg.jwt;
     api = new JitsiMeetExternalAPI(jitsiCfg.domain, options);
+    try { const frame = api.getIFrame(); frame.setAttribute('allow', 'camera; microphone; display-capture; autoplay; clipboard-write; fullscreen'); frame.setAttribute('allowfullscreen', 'true'); frame.style.border = '0'; } catch (e) { console.warn('Could not set Jitsi iframe permissions', e); }
     api.addEventListener('videoConferenceJoined', () => { joined = true; if (startTimer) clearTimeout(startTimer); setStatus(trackingEnabled ? 'Live · Attendance tracking' : 'Live meeting connected', 'badge-blue'); if (trackingEnabled && !heartbeatTimer) { heartbeatTimer = setInterval(heartbeat, 10000); heartbeat(); } });
     api.addEventListener('videoConferenceLeft', () => { joined = false; finishAndReturn(); });
     api.addEventListener('readyToClose', () => finishAndReturn());

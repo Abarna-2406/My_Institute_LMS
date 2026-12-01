@@ -148,18 +148,15 @@ function submitEntityForm(entity, method, formEl, itemId, onSuccess){
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload)
   })
-  .then(function(res){ return res.json().then(function(data){ return {status: res.status, data: data}; }); })
+  .then(function(res){ return res.json().catch(function(){ return {error: 'Server error (' + res.status + '). Please try again.'}; }).then(function(data){ return {status: res.status, data: data}; }); })
   .then(function(result){
     if(result.status === 200 || result.status === 201){
       var successMessage = result.data.message || 'Saved successfully';
-      if(result.data.item && result.data.item.temporary_password){
-        successMessage += ' | Login username: ' + (result.data.item.portal_username || result.data.item.email || '') + ' | Default password: ' + result.data.item.temporary_password;
-      }
       showToast(successMessage, 'success');
       var activeModal = formEl.closest('.modal-overlay');
       if(activeModal) closeModal(activeModal.id);
       if(onSuccess) onSuccess(result.data);
-      setTimeout(function(){ window.location.reload(); }, result.data.item && result.data.item.temporary_password ? 3500 : 600);
+      setTimeout(function(){ window.location.reload(); }, result.data.item && result.data.item.temporary_password ? 6000 : 600);
     } else {
       showToast(result.data.error || 'Something went wrong', 'error');
     }

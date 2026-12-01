@@ -44,10 +44,6 @@
     <div class="hm-legend" style="margin-top:8px"><span><i style="background:#7c4dff"></i><b>Video</b></span><span><i style="background:#ff9f43"></i><b>Document</b></span><span><i style="background:#2ec4b6"></i><b>Quiz</b></span><span id="cxCovered" style="margin-left:auto"></span></div>
   </div>
 
-  <div class="hm-card cx-wide">
-    <div class="hm-head"><h3>Learner progress</h3><span class="cell-muted" id="cxLearnerCourse"></span></div>
-    <div id="cxLearners" class="hm-bars"></div>
-  </div>
 </div>
 
 {% if role in ['admin', 'trainer'] %}
@@ -100,9 +96,6 @@ function drawWeekly(){
   });
   box.innerHTML=h;
   document.getElementById('cxCovered').textContent=c.covered_weeks+' of '+c.weeks+' weeks have content';
-  document.getElementById('cxLearnerCourse').textContent=c.name;
-  var L=document.getElementById('cxLearners');
-  L.innerHTML=c.learners.length?c.learners.map(function(l){return '<div class="hm-bar"><div class="b-top"><b>'+esc(l.name)+'</b><span>'+l.done+' / '+l.total+' · '+l.percent+'%</span></div><div class="hm-track" style="height:12px"><div class="hm-fill" style="width:'+(l.percent||2)+'%;min-width:0;background:linear-gradient(90deg,#2ec4b6,#7ee0d4)"></div></div></div>';}).join(''):'<div class="hm-empty">No learners enrolled in this course yet.</div>';
 }
 {% if role in ['admin', 'trainer'] %}
 function toggleLessonType(){const kind=document.getElementById('lessonKind').value;document.getElementById('videoFields').style.display=kind==='Video'?'block':'none';document.getElementById('documentFields').style.display=kind==='Document'?'block':'none';document.getElementById('linkFields').style.display=kind==='Link'?'block':'none';document.getElementById('quizFields').style.display=kind==='Assessment'?'block':'none';document.querySelector('[name=video_file]').required=kind==='Video';document.querySelector('[name=document_file]').required=kind==='Document';document.querySelector('[name=external_url]').required=kind==='Link';filterQuizOptions();}

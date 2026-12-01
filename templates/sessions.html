@@ -34,7 +34,7 @@
           <td>{{ s.date }}</td>
           <td>{{ s.time }}</td>
           <td>{{ s.duration }}</td>
-          <td>{% if s.class_over %}<span class="badge badge-gray">Class Over</span>{% elif student_view and not s.class_joinable %}<span class="cell-muted">Session is not started yet</span>{% elif s.meeting_link %}<a class="btn btn-sm btn-primary session-link-btn" href="{{ url_for('live_session_page', session_id=s.id) }}"><i class="fa-solid fa-video"></i> {{ 'Join & Track' if student_view else 'Join Live' }}</a>{% elif not student_view %}<button class="btn btn-sm btn-outline session-link-btn" onclick="generateJitsi({{s.id}})"><i class="fa-solid fa-link"></i> Generate Link</button>{% else %}<span class="cell-muted">Session is not started yet</span>{% endif %}</td>
+          <td>{% if s.class_over %}<span class="badge badge-gray">Class Over</span>{% elif student_view and not s.class_joinable %}<span class="cell-muted">Session is not started yet</span>{% elif not student_view and not s.class_joinable %}<button class="btn btn-sm btn-outline session-link-btn" disabled title="Available at {{ s.time }} on {{ s.date }}"><i class="fa-solid fa-clock"></i> Starts {{ s.time }}</button>{% elif s.meeting_link %}<a class="btn btn-sm btn-primary session-link-btn" href="{{ url_for('live_session_page', session_id=s.id) }}"><i class="fa-solid fa-video"></i> {{ 'Join & Track' if student_view else 'Start / Join' }}</a>{% elif not student_view %}<button class="btn btn-sm btn-outline session-link-btn" onclick="generateJitsi({{s.id}})"><i class="fa-solid fa-link"></i> Generate Link</button>{% else %}<span class="cell-muted">Session is not started yet</span>{% endif %}</td>
           <td>{% if s.recording_url %}<a class="btn btn-sm btn-outline session-link-btn session-recording-btn" target="_blank" rel="noopener" href="{{s.recording_url}}"><i class="fa-solid fa-play"></i> View Recording</a>{% elif not student_view %}<button class="btn btn-sm btn-outline session-link-btn session-recording-btn" onclick="openRecordingModal({{s.id}}, {{ s.recording_url|default('', true)|tojson }})"><i class="fa-solid fa-link"></i> Add Recording</button>{% else %}<span class="cell-muted">Not available</span>{% endif %}</td>
           <td>{% if not student_view %}
             <div class="row-actions">
@@ -119,12 +119,12 @@
           <div class="form-group">
             <label>Batch</label>
             <select name="batch_id" class="form-control" required>
-              {% for b in batches %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
+              {% for b in batches %}<option value="{{ b.id }}" data-trainer="{{ b.trainer_id }}">{{ b.name }}</option>{% endfor %}
             </select>
           </div>
           <div class="form-group">
             <label>Trainer</label>
-            <select name="trainer_id" class="form-control" required>
+            <select name="trainer_id" class="form-control" required style="pointer-events:none;background:var(--gray-100,#f3f4f6);" tabindex="-1" title="Trainer is set from the selected batch">
               {% for t in trainers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
             </select>
           </div>
@@ -211,7 +211,21 @@
 {% block scripts %}
 <script>
 {% if not student_view %}
-var sessionEditId = null;
+var sessionEditId = null, sessionOrig = null;
+function syncSessionTrainer(){
+  const bs=document.querySelector('#sessionForm [name="batch_id"]'), ts=document.querySelector('#sessionForm [name="trainer_id"]');
+  const opt=bs&&bs.options[bs.selectedIndex]; if(opt&&opt.dataset.trainer&&ts){ts.value=opt.dataset.trainer;}
+}
+function applySessionTimeMin(){
+  const ti=document.getElementById('sessionTimeInput'); if(!ti)return;
+  const mode=document.querySelector('input[name="session_date_mode"]:checked')?.value||'today';
+  const d=sessionEditId?document.getElementById('sessionDateValue').value:(mode==='today'?localISODate():'');
+  if(d&&d===localISODate()){const n=new Date();ti.min=String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0');}else{ti.removeAttribute('min');}
+}
+document.addEventListener('change',function(e){
+  if(e.target.matches('#sessionForm [name="batch_id"]'))syncSessionTrainer();
+  if(e.target.matches('input[name="session_date_mode"]'))applySessionTimeMin();
+});
 function formatSessionTime(value){
   if(!value) return '';
   let [h,m]=value.split(':').map(Number);
@@ -298,7 +312,7 @@ function openAddSessionModal(){
   document.getElementById('sessionForm').reset();
   selectedCustomSessionDates.clear(); sessionCalendarMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1); renderSessionCalendar();
   document.querySelector('input[name="session_date_mode"][value="today"]').checked=true;
-  setSessionDateMinimum();
+  setSessionDateMinimum(); sessionOrig=null; syncSessionTrainer(); applySessionTimeMin();
   document.getElementById('sessionDurationHours').value='00'; document.getElementById('sessionDurationMinutes').value='00'; syncSessionFields(); syncSelectedSessionDates();
   openModal('sessionModal');
 }
@@ -312,7 +326,7 @@ function openEditSessionModal(s){
   setSessionDateMinimum();
   document.getElementById('sessionTodayDate').value=s.date||localISODate();
   document.getElementById('sessionDateValue').value=s.date||localISODate();
-  setSessionTime(s.time); setSessionDuration(s.duration); syncSessionFields();
+  setSessionTime(s.time); setSessionDuration(s.duration); syncSessionFields(); sessionOrig={date:s.date,time:s.time}; syncSessionTrainer(); applySessionTimeMin();
   document.getElementById('sessionDateModeWrap').style.opacity='.65';
   document.querySelectorAll('input[name="session_date_mode"]').forEach(r=>r.disabled=true);
   document.getElementById('sessionTodayDateWrap').hidden=false; document.getElementById('sessionCustomDatesWrap').hidden=true;
@@ -330,15 +344,20 @@ document.getElementById('sessionForm').addEventListener('submit', async function
   if(new Set(dates).size!==dates.length){showToast('Remove duplicate dates before saving.','error');return;}
   if(dates.some(d=>d<today)){showToast('Session dates cannot be in the past.','error');return;}
   if(sessionEditId && dates.length!==1){showToast('Edit one session date at a time.','error');return;}
+  const sendDates=sessionEditId?[document.getElementById('sessionDateValue').value||dates[0]]:dates;
+  const tv=document.getElementById('sessionTimeInput').value;
+  if(!tv){showToast('Select a session time.','error');return;}
+  const unchanged=sessionEditId&&sessionOrig&&sessionOrig.date===sendDates[0]&&sessionOrig.time===formatSessionTime(tv);
+  if(!unchanged&&sendDates.some(d=>new Date(d+'T'+tv+':00')<=new Date())){showToast('Session time must be in the future.','error');return;}
   const formData=new FormData(this), payload={};
   formData.forEach((v,k)=>{if(k!=='session_date_mode' && k!=='date')payload[k]=v;});
   const btn=this.querySelector('[type="submit"]'); const original=btn.innerHTML; btn.disabled=true; btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
   try{
-    for(const date of (sessionEditId?[document.getElementById('sessionDateValue').value||dates[0]]:dates)){
+    for(const date of sendDates){
       payload.date=date;
       const url='/api/data/sessions'+(sessionEditId?'/'+sessionEditId:'');
       const response=await fetch(url,{method:sessionEditId?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      const result=await response.json();
+      const result=await response.json().catch(()=>({}));
       if(!response.ok) throw new Error(result.error||'Could not save session for '+date);
     }
     showToast(sessionEditId?'Session updated successfully':(dates.length===1?'Session scheduled successfully':dates.length+' sessions scheduled successfully'),'success');

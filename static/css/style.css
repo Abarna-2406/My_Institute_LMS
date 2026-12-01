@@ -123,9 +123,11 @@ textarea.form-control{resize:vertical;min-height:80px;}
 .app-shell{display:flex;min-height:100vh;}
 .sidebar{
   width:var(--sidebar-w);
-  background:linear-gradient(180deg,var(--navy-900),var(--navy-800));
-  color:#dbe4f5;
+  background:#fff;
+  color:#4f5962;
+  border-right:1px solid var(--gray-200);
   position:fixed;top:0;left:0;bottom:0;
+  height:100vh;height:100dvh;
   display:flex;flex-direction:column;
   z-index:200;
   transition:transform .25s ease;
@@ -140,15 +142,17 @@ textarea.form-control{resize:vertical;min-height:80px;}
 }
 .sidebar-brand strong{display:block;font-size:15px;color:#fff;}
 .sidebar-brand small{color:#93a8d0;font-size:11px;}
-.sidebar-nav{flex:1;overflow-y:auto;padding:14px 10px;}
+.sidebar-nav{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;padding:8px 10px 16px;}
+.sidebar-nav>*{flex-shrink:0;}
+.sidebar-brand{flex-shrink:0;}
 .sidebar-nav .nav-section-title{
   font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;
-  color:#6a83b5;margin:16px 10px 8px;font-weight:700;
+  color:#6a83b5;margin:10px 10px 4px;font-weight:700;
 }
 .sidebar-nav .nav-section-title:first-child{margin-top:4px;}
 .sidebar-nav a{
   display:flex;align-items:center;gap:12px;
-  padding:10px 12px;border-radius:8px;margin-bottom:2px;
+  padding:7px 12px;border-radius:8px;margin-bottom:1px;
   font-size:13.8px;font-weight:500;color:#c3d1ec;
   transition:background .15s,color .15s;
 }
@@ -495,11 +499,6 @@ body{
 .btn-outline:hover{border-color:var(--blue-500);color:var(--blue-600);}
 
 /* Sidebar — light institutional portal style */
-.sidebar{
-  background:#fff;
-  color:#4f5962;
-  border-right:1px solid var(--gray-200);
-}
 .sidebar-brand{
   border-bottom:1px solid var(--gray-200);
 }
@@ -1545,8 +1544,11 @@ html.dark-mode .student-session-detail-list dd { color: var(--text, #e5e7eb); }
   max-width:92px;
 }
 .app-shell .sidebar .sidebar-brand small{display:none;}
-.app-shell .sidebar .sidebar-nav{padding:10px 8px 16px;scrollbar-width:none;}
-.app-shell .sidebar .sidebar-nav::-webkit-scrollbar{display:none;}
+.app-shell .sidebar .sidebar-nav{padding:10px 4px 16px 8px;overflow-y:scroll;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.55) rgba(255,255,255,.12);}
+.app-shell .sidebar .sidebar-nav::-webkit-scrollbar{display:block;width:6px;}
+.app-shell .sidebar .sidebar-nav::-webkit-scrollbar-track{background:rgba(255,255,255,.12);border-radius:10px;margin:6px 0;}
+.app-shell .sidebar .sidebar-nav::-webkit-scrollbar-thumb{background:rgba(255,255,255,.55);border-radius:10px;}
+.app-shell .sidebar .sidebar-nav::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.8);}
 .app-shell .sidebar .sidebar-nav .nav-section-title{
   font-size:0 !important;height:1px;margin:10px 16px;padding:0;
   background:rgba(255,255,255,.12);color:transparent !important;
@@ -2580,3 +2582,29 @@ html.dark-mode body .app-shell .sidebar{
 }
 html.dark-mode body .app-shell .sidebar .sidebar-nav > a.active .ic{color:#3a1c94 !important;}
 
+
+/* Live-class dot is white on the purple "today" cell so it stays visible */
+.mc-day.today em i.d-live,.mc-day.today em i{background:#fff !important;}
+.mc-day.today em i[style*="ff9f43"]{background:#ff9f43 !important;}
+/* Attendance source badge + manual marking */
+.att-manual-grid td,.att-manual-grid th{padding:8px 10px}
+.att-radio{display:flex;gap:14px;flex-wrap:wrap}.att-radio label{display:flex;gap:5px;align-items:center;font-weight:500;cursor:pointer}
+.pay-trainer-btn{font-size:14px;padding:10px 20px;box-shadow:0 4px 12px rgba(37,99,235,.3)}
+
+/* Quick Access page (self-contained so it works in every theme) */
+.qa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px;align-items:stretch}
+.qa-card{background:#fff;border:1px solid #e5e7f2;border-radius:16px;padding:18px;display:flex;flex-direction:column;justify-content:space-between;gap:16px;min-height:130px;box-shadow:0 2px 8px rgba(30,30,80,.05);transition:transform .15s,box-shadow .15s}
+.qa-card:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(124,77,255,.15)}
+.qa-head{display:flex;align-items:center;gap:12px;min-height:40px}
+.qa-head h4{margin:0;font-size:15px;font-weight:700;color:#1f2347;line-height:1.25}
+.qa-ic{width:40px;height:40px;border-radius:12px;background:#efeaff;color:#7c4dff;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.qa-actions{display:flex;gap:10px}
+.qa-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:38px;padding:0 12px;border-radius:10px;font-size:13px;font-weight:700;text-decoration:none;border:1.5px solid #7c4dff;white-space:nowrap}
+.qa-add{background:#7c4dff;color:#fff !important}.qa-add:hover{background:#6a3df0;border-color:#6a3df0}
+.qa-view{background:#fff;color:#5b3fd0 !important}.qa-view:hover{background:#f4f0ff}
+html.dark-mode .qa-card{background:#111827;border-color:#26324a}
+html.dark-mode .qa-head h4{color:#e5e7eb}
+html.dark-mode .qa-ic{background:#241c4a;color:#c4b5fd}
+html.dark-mode .qa-view{background:transparent;color:#c4b5fd !important;border-color:#4b4f7a}
+html.dark-mode .qa-view:hover{background:#1c2540}
+@media(max-width:520px){.qa-grid{grid-template-columns:1fr}}

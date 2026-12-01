@@ -46,8 +46,8 @@
           <td>
             <div class="row-actions">
               <a class="action-btn" title="Full student report" href="{{ url_for('student_report', student_id=s.id) }}"><i class="fa-solid fa-chart-line"></i></a>
-              <button class="action-btn edit" title="Edit" onclick='openEditStudentModal({{ s|tojson }})'><i class="fa-solid fa-pen"></i></button>
-              <button class="action-btn delete" title="Delete" onclick="confirmDelete('students', {{ s.id }}, '{{ s.name|e }}')"><i class="fa-solid fa-trash"></i></button>
+              {% if session.get('user_role') == 'admin' %}<button class="action-btn edit" title="Edit" onclick='openEditStudentModal({{ s|tojson }})'><i class="fa-solid fa-pen"></i></button>
+              <button class="action-btn delete" title="Delete" onclick="confirmDelete('students', {{ s.id }}, '{{ s.name|e }}')"><i class="fa-solid fa-trash"></i></button>{% endif %}
             </div>
           </td>
         </tr>
@@ -190,9 +190,9 @@ document.getElementById('studentForm').addEventListener('submit', function(e){
   payload.batch_id = payload.course_batches[String(payload.course_id)];
   var url = '/api/data/students' + (studentEditId ? '/' + studentEditId : '');
   fetch(url,{method:studentEditId?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
-    .then(function(res){return res.json().then(function(data){return {status:res.status,data:data};});})
+    .then(function(res){return res.json().catch(function(){return {error:'Server error ('+res.status+'). Please try again.'};}).then(function(data){return {status:res.status,data:data};});})
     .then(function(result){
-      if(result.status===200 || result.status===201){ var msg=result.data.message || 'Student saved'; if(result.data.item && result.data.item.temporary_password){ msg += ' | Login username: ' + (result.data.item.portal_username || result.data.item.email || '') + ' | Default password: ' + result.data.item.temporary_password; } showToast(msg,'success'); setTimeout(function(){location.reload();},3500); }
+      if(result.status===200 || result.status===201){ var msg=result.data.message || 'Student saved'; showToast(msg,'success'); setTimeout(function(){location.reload();},(result.data.item && result.data.item.temporary_password)?6000:800); }
       else showToast(result.data.error || 'Something went wrong','error');
     }).catch(function(){showToast('Network error. Please try again.','error');});
 });

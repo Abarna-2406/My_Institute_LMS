@@ -157,19 +157,4 @@
   </div>
 </div>
 
-<!-- QUICK ACCESS : every original Home action is still here -->
-<h3 class="hm-quick-title">Quick Access</h3>
-<div class="hm-quick">
-  <div class="hm-q"><h4><i class="fa-solid fa-book"></i> Course</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('courses_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('courses_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-chalkboard-user"></i> Trainer</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('trainers_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('trainers_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-layer-group"></i> Batches</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('batches_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('batches_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-user-graduate"></i> Students</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('students_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('students_page') }}?status=Active">Registered</a><a class="hm-q-btn o" href="{{ url_for('students_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-calendar-days"></i> Sessions</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('sessions_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('sessions_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-clipboard-check"></i> Attendance</h4><div class="hm-q-actions"><a class="hm-q-btn o" href="{{ url_for('attendance_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-folder-open"></i> Announcements &amp; Materials</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('announcements_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('announcements_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-file-pen"></i> Assessment</h4><div class="hm-q-actions"><a class="hm-q-btn" href="{{ url_for('assessments_page') }}?open=add">+ Add</a><a class="hm-q-btn o" href="{{ url_for('assessments_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-chart-column"></i> Report</h4><div class="hm-q-actions"><a class="hm-q-btn o" href="{{ url_for('reports_page') }}">View / Download</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-people-roof"></i> Parents / Guardians</h4><div class="hm-q-actions"><a class="hm-q-btn o" href="{{ url_for('guardians_page') }}">View</a></div></div>
-  <div class="hm-q"><h4><i class="fa-solid fa-wallet"></i> Payments</h4><div class="hm-q-actions"><a class="hm-q-btn o" href="{{ url_for('payments_page') }}">View</a></div></div>
-</div>
 {% endblock %}

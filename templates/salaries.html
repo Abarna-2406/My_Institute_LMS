@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Trainer Salary Transactions{% endblock %}
-{% block page_title %}Trainer Salary Transactions{% endblock %}
+{% block title %}Trainer Payments{% endblock %}
+{% block page_title %}Trainer Payments{% endblock %}
 {% block page_crumb %}{% if session.get('user_role') == 'admin' %}Record trainer salary transactions{% else %}View your salary transaction history{% endif %}{% endblock %}
 
 {% block content %}
@@ -20,11 +20,12 @@
 </div>
 
 <div class="card">
+  {% if session.get('user_role') == 'admin' and not razorpayx_ready %}<div class="alert alert-warning" style="margin:12px 16px;padding:10px 14px;border-radius:8px;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;font-size:13px;"><i class="fa-solid fa-triangle-exclamation"></i> RazorpayX is not configured, so <b>Pay Trainer</b> cannot send payouts yet. Set RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAYX_ACCOUNT_NUMBER in the server environment. You can still use <b>Record Salary</b> to log a manual payment.</div>{% endif %}
   <div class="card-header">
     <h3><i class="fa-solid fa-money-check-dollar"></i>&nbsp; Salary Payments <span class="badge badge-blue">{{ salaries|length }}</span></h3>
     {% if session.get('user_role') == 'admin' %}
-    <button class="btn btn-primary" onclick="openAddSalaryModal()"><i class="fa-solid fa-money-check-dollar"></i> Record Salary</button>
-    <button class="btn btn-outline" onclick="openRazorpayXPayout()"><i class="fa-solid fa-building-columns"></i> Pay via RazorpayX</button>
+    <button class="btn btn-primary pay-trainer-btn" onclick="openRazorpayXPayout()"><i class="fa-solid fa-building-columns"></i> Pay Trainer</button>
+    <button class="btn btn-outline" onclick="openAddSalaryModal()"><i class="fa-solid fa-money-check-dollar"></i> Record Salary</button>
     {% endif %}
   </div>
   <div class="toolbar">
@@ -166,7 +167,8 @@ document.getElementById('salaryForm').addEventListener('submit',function(e){
   e.preventDefault();
   submitEntityForm('salaries',salaryEditId?'PUT':'POST',this,salaryEditId);
 });
-function openRazorpayXPayout(){const f=document.getElementById('razorpayxForm');f.reset();const trainer=f.elements.trainer_id.selectedOptions[0];if(trainer){f.elements.account_holder.value=trainer.dataset.name||'';f.elements.email.value=trainer.dataset.email||'';f.elements.phone.value=(trainer.dataset.phone||'').replace(/\D/g,'');}openModal('razorpayxModal');}
+var RAZORPAYX_READY={{ razorpayx_ready|tojson }};
+function openRazorpayXPayout(){if(!RAZORPAYX_READY){showToast("RazorpayX is not configured. Add the Razorpay keys and RAZORPAYX_ACCOUNT_NUMBER on the server, or use Record Salary for manual payments.","error");return;}const f=document.getElementById('razorpayxForm');f.reset();const trainer=f.elements.trainer_id.selectedOptions[0];if(trainer){f.elements.account_holder.value=trainer.dataset.name||'';f.elements.email.value=trainer.dataset.email||'';f.elements.phone.value=(trainer.dataset.phone||'').replace(/\D/g,'');}openModal('razorpayxModal');}
 document.getElementById('razorpayxForm').addEventListener('submit',async function(e){e.preventDefault();const data=Object.fromEntries(new FormData(this).entries());const btn=this.querySelector('button[type=submit]');btn.disabled=true;btn.textContent='Initiating…';try{const r=await fetch('/api/salaries/razorpayx-payout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok){alert(d.error||'Payout failed');return;}alert('Payout initiated: '+d.payout_id+' ('+d.status+'). Refreshing salary history.');location.reload();}catch(err){alert('Could not reach the server.');}finally{btn.disabled=false;btn.textContent='Initiate Payout';}});
 </script>
 {% endif %}

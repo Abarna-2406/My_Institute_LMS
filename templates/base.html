@@ -41,6 +41,7 @@
     </div>
     <nav class="sidebar-nav">
       <a href="{{ url_for('home') }}" title="Home" data-testid="nav-home" class="{{ 'active' if request.endpoint in ['home','dashboard'] }}"><span class="ic"><i class="fa-solid fa-house"></i></span><span class="lbl">Home</span></a>
+<a href="{{ url_for('quick_access') }}" title="Workspace" class="{{ 'active' if request.endpoint=='quick_access' }}"><span class="ic"><i class="fa-solid fa-bolt"></i></span><span class="lbl">Workspace</span></a>
       {% if session.get('user_role') == 'admin' %}
       <div class="nav-section-title">Management</div>
       <a href="{{ url_for('guardians_page') }}" title="Parents / Guardian Details" class="{{ 'active' if request.endpoint=='guardians_page' }}"><span class="ic"><i class="fa-solid fa-people-roof"></i></span><span class="lbl">Guardians</span></a>
@@ -61,20 +62,20 @@
       {% if session.get('user_role') == 'student' %}<a href="{{ url_for('my_learning') }}" title="My Learning" class="{{ 'active' if request.endpoint=='my_learning' }}"><span class="ic"><i class="fa-solid fa-book-open-reader"></i></span><span class="lbl">My Learning</span></a>{% endif %}
       <a href="{{ url_for('certificates_page') }}" title="Certificates" class="{{ 'active' if request.endpoint=='certificates_page' }}"><span class="ic"><i class="fa-solid fa-certificate"></i></span><span class="lbl">Certificates</span></a>
 
-      {% if session.get('user_role') in ['admin','trainer','student'] %}
-      <a href="{{ url_for('reports_page') }}" title="Report" class="{{ 'active' if request.endpoint=='reports_page' }}"><span class="ic"><i class="fa-solid fa-chart-column"></i></span><span class="lbl">Report</span></a>
-      {% endif %}
       {% if session.get('user_role') == 'admin' %}
       <a href="{{ url_for('payments_page') }}" title="Payments" class="{{ 'active' if request.endpoint=='payments_page' }}"><span class="ic"><i class="fa-solid fa-wallet"></i></span><span class="lbl">Payments</span></a>
       {% endif %}
       {% if session.get('user_role') in ['admin','trainer'] %}
-      <a href="{{ url_for('salaries_page') }}" title="Trainer Salaries" class="{{ 'active' if request.endpoint=='salaries_page' }}"><span class="ic"><i class="fa-solid fa-money-check-dollar"></i></span><span class="lbl">Salaries</span></a>
+      <a href="{{ url_for('salaries_page') }}" title="Trainer Payments" class="{{ 'active' if request.endpoint=='salaries_page' }}"><span class="ic"><i class="fa-solid fa-money-check-dollar"></i></span><span class="lbl">Trainer Payments</span></a>
       {% endif %}
 
       <div class="nav-section-title">Sessions &amp; Community</div>
       <a href="{{ url_for('sessions_page') }}" title="Live Sessions" class="{{ 'active' if request.endpoint=='sessions_page' }}"><span class="ic"><i class="fa-solid fa-video-camera"></i></span><span class="lbl">Live Sessions</span></a>
       <a href="{{ url_for('recordings_page') }}" title="Live Recordings" class="{{ 'active' if request.endpoint=='recordings_page' }}"><span class="ic"><i class="fa-solid fa-video"></i></span><span class="lbl">Recordings</span></a>
       <a href="{{ url_for('discussion_forum') }}" title="Discussion Forum" class="{{ 'active' if request.endpoint=='discussion_forum' }}"><span class="ic"><i class="fa-solid fa-comments"></i></span><span class="lbl">Discussions</span></a>
+      {% if session.get('user_role') == 'admin' %}
+      <a href="{{ url_for('guardians_page') }}" title="Parents / Guardian Details" class="{{ 'active' if request.endpoint=='guardians_page' }}"><span class="ic"><i class="fa-solid fa-people-roof"></i></span><span class="lbl">Guardians</span></a>
+      {% endif %}
     </nav>
   </aside>
 

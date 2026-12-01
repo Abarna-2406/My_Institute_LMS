@@ -577,6 +577,11 @@ def finalize_live_attendance(student_id, session_id):
         "required_minutes": round(required_seconds / 60, 1), "auto_tracked": True,
         "institution_id": current_institution_id()
     }
+    if existing and existing.get("source") == "manual":
+        # A manual mark by trainer/admin always wins over auto-tracking.
+        return {"eligible": existing.get("status") in ("Present", "Late"), "status": existing.get("status"),
+                "active_minutes": record["active_minutes"], "required_minutes": record["required_minutes"], "manual": True}
+    record["source"] = "auto"
     if existing:
         existing.update(record)
         existing["id"] = existing.get("id")
@@ -1006,6 +1011,28 @@ def init_db():
                 "Arun Kumar","trainer","arun.kumar@myinstitute.edu",generate_password_hash("trainer123"),"trainer",1,
                 "Student","student","student@myinstitute.edu",generate_password_hash("student123"),"student",1,
             ))
+        # Make sure the documented demo logins always exist in the default institution.
+        for _n,_u,_e,_p,_r in (("Institute Admin","admin","admin@myinstitute.edu","admin123","admin"),
+                               ("Arun Kumar","trainer","arun.kumar@myinstitute.edu","trainer123","trainer"),
+                               ("Student","student","student@myinstitute.edu","student123","student")):
+            if not con.execute("SELECT 1 FROM users WHERE institution_id=1 AND (lower(username)=? OR lower(email)=?)",(_u,_e)).fetchone():
+                con.execute("INSERT INTO users(name,username,email,password,role,institution_id) VALUES(%s,%s,%s,%s,%s,1)",(_n,_u,_e,generate_password_hash(_p),_r))
+        # Repair: students/trainers created earlier by an admin may have no login row (the old code skipped it
+        # silently). Create the missing login with the default password; email is the username.
+        for _ent, _role, _pw in (("students", "student", "student123"), ("trainers", "trainer", "trainer123")):
+            for _r in con.execute("SELECT institution_id, payload FROM records WHERE entity=%s", (_ent,)).fetchall():
+                _p = _r["payload"] or {}
+                _email = str(_p.get("email", "")).strip().lower()
+                if "@" not in _email:
+                    continue
+                _inst = _r["institution_id"] or 1
+                if con.execute("SELECT 1 FROM users WHERE role=%s AND institution_id=%s AND lower(trim(email))=%s", (_role, _inst, _email)).fetchone():
+                    continue
+                if con.execute("SELECT 1 FROM users WHERE institution_id=%s AND (lower(trim(username))=%s OR lower(trim(email))=%s)", (_inst, _email, _email)).fetchone():
+                    app.logger.warning("Login backfill skipped for %s: username/email already used by another role", _email)
+                    continue
+                con.execute("INSERT INTO users(name,username,email,password,role,institution_id) VALUES(%s,%s,%s,%s,%s,%s)",
+                            (_p.get("name") or _email, _email, _email, generate_password_hash(_pw), _role, _inst))
         con.commit()
     except Exception:
         con.rollback()
@@ -1390,7 +1417,10 @@ def allowed(role, endpoint):
             "home", "dashboard", "courses_page", "students_page", "batches_page", "trainers_page", "global_search", "attendance_page", "reminder_feed",
             "announcements_page", "assessments_page", "reports_page", "sessions_page", "complete_live_session",
             "recordings_page", "salaries_page", "discussion_forum", "export_report", "student_report_pdf", "student_report", "certificates_page", "issue_certificate", "view_certificate", "course_content_page", "course_detail", "course_material", "live_session_page", "course_video", "logout",
-            "create_course_lesson", "edit_course_lesson", "delete_course_lesson"
+            "create_course_lesson", "edit_course_lesson", "delete_course_lesson",
+            "api_collection", "api_item", "generate_session_link", "add_session_recording",
+            "live_session_join", "live_session_heartbeat", "live_session_leave",
+            "attendance_mark", "attendance_roster", "quick_access"
         }
     if role == "student":
         return endpoint in {
@@ -1403,7 +1433,7 @@ def allowed(role, endpoint):
             # a successful enrollment even though the enrollment handler never ran.
             "demo_payment_enroll", "free_course_enroll", "razorpay_create_order",
             "razorpay_verify_payment", "enroll_course", "live_session_join",
-            "live_session_heartbeat", "live_session_leave"
+            "live_session_heartbeat", "live_session_leave", "quick_access"
         }
     return False
 
@@ -1447,12 +1477,71 @@ def trainer_login():
 def student_login():
     return role_login("student")
 
+def _heal_portal_login(role, identifier):
+    """If a student/trainer profile exists for this email but has no login row (older admin-created
+    profiles), create it now with the default password so the person can sign in."""
+    if role not in {"student", "trainer"} or "@" not in identifier:
+        return
+    profiles = STUDENTS if role == "student" else TRAINERS
+    default_pw = "student123" if role == "student" else "trainer123"
+    con = get_db()
+    try:
+        for p in profiles:
+            if str(p.get("email", "")).strip().lower() != identifier:
+                continue
+            inst = p.get("institution_id", 1) or 1
+            if con.execute("SELECT 1 FROM users WHERE institution_id=? AND (lower(trim(username))=? OR lower(trim(email))=?)", (inst, identifier, identifier)).fetchone():
+                continue
+            con.execute("INSERT INTO users (name, username, email, password, role, institution_id) VALUES (?, ?, ?, ?, ?, ?)",
+                        (p.get("name") or identifier, identifier, identifier, generate_password_hash(default_pw), role, inst))
+            con.commit()
+    except Exception:
+        con.rollback()
+        app.logger.exception("Could not repair portal login for %s", identifier)
+    finally:
+        con.close()
+
+
+def _sync_portal_email(old_email, new_email):
+    """Keep the login in step when an admin changes a student's/trainer's email."""
+    old_email, new_email = str(old_email or "").strip().lower(), str(new_email or "").strip().lower()
+    if not old_email or not new_email or old_email == new_email:
+        return None
+    con = get_db()
+    try:
+        if con.execute("SELECT 1 FROM users WHERE institution_id=? AND (lower(trim(username))=? OR lower(trim(email))=?)", (current_institution_id(), new_email, new_email)).fetchone():
+            return "A login with this email already exists. Use a different email."
+        con.execute("UPDATE users SET username=?, email=? WHERE institution_id=? AND lower(trim(email))=?", (new_email, new_email, current_institution_id(), old_email))
+        con.commit()
+    except Exception:
+        con.rollback()
+        app.logger.exception("Could not update login email")
+        return "Could not update the login email."
+    finally:
+        con.close()
+    return None
+
+
 @app.route("/login/<role>", methods=["GET","POST"])
 def role_login(role):
     if role not in {"admin","trainer","student"}: return redirect(url_for("login"))
     if request.method == "POST":
-        identifier=request.form.get("username","").strip(); password=request.form.get("password","")
-        con=get_db(); u=con.execute("SELECT * FROM users WHERE role=? AND (username=? OR email=?)",(role,identifier,identifier)).fetchone(); con.close()
+        identifier=request.form.get("username","").strip().lower(); password=request.form.get("password","")
+        con=get_db()
+        try:
+            rows=con.execute("SELECT * FROM users WHERE role=? AND (lower(trim(username))=? OR lower(trim(email))=?)",(role,identifier,identifier)).fetchall()
+        finally:
+            con.close()
+        # Several institutions can share a username; accept the one whose password matches.
+        u=next((r for r in rows if check_password_hash(r["password"],password)),None)
+        if not u:
+            _heal_portal_login(role,identifier)  # older profiles may have no login row yet
+            con=get_db()
+            try:
+                rows=con.execute("SELECT * FROM users WHERE role=? AND (lower(trim(username))=? OR lower(trim(email))=?)",(role,identifier,identifier)).fetchall()
+            finally:
+                con.close()
+            u=next((r for r in rows if check_password_hash(r["password"],password)),None)
         if u and check_password_hash(u["password"],password):
             session["user_id"]=u["id"]; session["user_name"]=u["name"]; session["user_role"]=u["role"]; session["user_email"]=u["email"]; session["institution_id"]=u["institution_id"] or 1
             if role == "student":
@@ -1603,6 +1692,18 @@ def forgot_password():
 
 @app.route("/logout")
 def logout():
+    # When the institute admin logs out, the certificate logo and signature are cleared,
+    # so the next login starts without them.
+    if session.get("user_role") == "admin" and session.get("institution_id"):
+        try:
+            con = get_db()
+            try:
+                con.execute("UPDATE institutions SET logo_url=NULL, logo_data=NULL, logo_mime=NULL, signature_url=NULL, signature_data=NULL, signature_mime=NULL WHERE id=%s", (int(session["institution_id"]),))
+                con.commit()
+            finally:
+                con.close()
+        except Exception:
+            app.logger.exception("Could not clear institute logo/signature on logout")
     session.clear(); return redirect(url_for("login"))
 
 # ---------------------------------------------------------------------------
@@ -2342,8 +2443,9 @@ def trainers_page():
 @login_required
 def batches_page():
     if session.get("user_role") == "admin":
-        return render_template("batches.html", batches=institution_filter(BATCHES), courses=institution_filter(COURSES), trainers=institution_filter(TRAINERS))
-    scoped=trainer_scope(); return render_template("batches.html", batches=scoped["batches"], courses=scoped["courses"], trainers=[current_trainer()] if current_trainer() else [])
+        _cs = institution_filter(COURSES)
+        return render_template("batches.html", batches=institution_filter(BATCHES), courses=_cs, trainers=institution_filter(TRAINERS), course_defaults={str(c["id"]): _course_defaults(c) for c in _cs})
+    scoped=trainer_scope(); return render_template("batches.html", batches=scoped["batches"], courses=scoped["courses"], trainers=[current_trainer()] if current_trainer() else [], course_defaults={})
 
 
 @app.route("/students")
@@ -2392,9 +2494,9 @@ def attendance_page():
         return render_template("attendance.html", attendance=_decorate(attendance,batches,courses), students=students, batches=batches, courses=courses, student_view=True, student_attended=present_count, student_absent=absent_count, student_total_classes=len(class_sessions), student_attendance_pct=round(present_count * 100 / len(class_sessions)) if class_sessions else 0)
     if role == "trainer":
         scoped=trainer_scope(); attendance=_decorate(scoped["attendance"],scoped["batches"],scoped["courses"])
-        return render_template("attendance.html", attendance=attendance, students=scoped["students"], batches=scoped["batches"], courses=scoped["courses"], student_view=False)
+        return render_template("attendance.html", attendance=attendance, students=scoped["students"], batches=scoped["batches"], courses=scoped["courses"], student_view=False, markable_sessions=_markable_sessions(scoped["sessions"]))
     batches=institution_filter(BATCHES); courses=institution_filter(COURSES)
-    return render_template("attendance.html", attendance=_decorate(institution_filter(ATTENDANCE),batches,courses), students=institution_filter(STUDENTS), batches=batches, courses=courses, student_view=False)
+    return render_template("attendance.html", attendance=_decorate(institution_filter(ATTENDANCE),batches,courses), students=institution_filter(STUDENTS), batches=batches, courses=courses, student_view=False, markable_sessions=_markable_sessions(institution_filter(SESSIONS)))
 
 
 @app.route("/sessions")
@@ -2501,6 +2603,103 @@ def reminder_feed():
     return jsonify({"reminders": upcoming + course_nudges, "checked_at": now.isoformat(timespec="seconds")})
 
 
+def _markable_sessions(sessions):
+    now = lms_now()
+    rows = [x for x in sessions if session_has_started(x, now) and str(x.get("status", "")).lower() not in {"cancelled", "canceled"}]
+    rows.sort(key=lambda x: (str(x.get("date", "")), str(x.get("time", ""))), reverse=True)
+    return [{"id": x["id"], "label": "%s · %s · %s %s" % (x.get("topic", "Session"), batch_name(x.get("batch_id")), x.get("date", ""), x.get("time", ""))} for x in rows]
+
+
+def _attendance_session_for_marking(session_id):
+    """Return (session, batch, students, error_response) enforcing role scope."""
+    role = session.get("user_role")
+    sess = next((x for x in institution_filter(SESSIONS) if _id_equal(x.get("id"), session_id)), None)
+    if not sess:
+        return None, None, None, (jsonify({"error": "Session not found."}), 404)
+    batch = next((b for b in institution_filter(BATCHES) if _id_equal(b.get("id"), sess.get("batch_id"))), None)
+    if not batch:
+        return None, None, None, (jsonify({"error": "The session's batch no longer exists."}), 404)
+    if role == "trainer":
+        t = current_trainer()
+        if not t or not _id_equal(batch.get("trainer_id"), t.get("id")) or not _id_equal(sess.get("trainer_id"), t.get("id")):
+            return None, None, None, (jsonify({"error": "You can only mark attendance for your own sessions."}), 403)
+    if not session_has_started(sess):
+        return None, None, None, (jsonify({"error": "Attendance can be marked only after the session has started."}), 400)
+    bid = batch.get("id")
+    students = [st for st in institution_filter(STUDENTS)
+                if _id_equal(st.get("batch_id"), bid) or any(_id_equal(e.get("batch_id"), bid) for e in student_enrollments(st))]
+    return sess, batch, students, None
+
+
+@app.route("/api/attendance/session/<int:session_id>")
+@login_required
+def attendance_roster(session_id):
+    if session.get("user_role") not in {"admin", "trainer"}:
+        return jsonify({"error": "Access denied"}), 403
+    sess, batch, students, err = _attendance_session_for_marking(session_id)
+    if err:
+        return err
+    existing = {a.get("student_id"): a for a in institution_filter(ATTENDANCE) if _id_equal(a.get("session_id"), session_id)}
+    rows = []
+    for st in students:
+        a = existing.get(st["id"]) or {}
+        rows.append({"student_id": st["id"], "name": st.get("name", ""), "status": a.get("status", ""),
+                     "source": a.get("source") or ("auto" if a.get("auto_tracked") else ("manual" if a else "")), "note": a.get("note", "")})
+    return jsonify({"session": {"id": sess["id"], "topic": sess.get("topic", ""), "batch": batch.get("name", "")}, "students": rows})
+
+
+@app.route("/api/attendance/mark", methods=["POST"])
+@login_required
+def attendance_mark():
+    if session.get("user_role") not in {"admin", "trainer"}:
+        return jsonify({"error": "Access denied"}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        session_id = int(data.get("session_id"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Select a session."}), 400
+    sess, batch, students, err = _attendance_session_for_marking(session_id)
+    if err:
+        return err
+    records = data.get("records")
+    if not isinstance(records, list) or not records:
+        return jsonify({"error": "No attendance records were submitted."}), 400
+    valid_ids = {st["id"] for st in students}
+    clean = []
+    for r in records:
+        try:
+            sid = int(r.get("student_id"))
+        except (TypeError, ValueError, AttributeError):
+            return jsonify({"error": "Invalid student in attendance list."}), 400
+        status = str(r.get("status", "")).strip().capitalize()
+        if sid not in valid_ids:
+            return jsonify({"error": "A student in the list is not enrolled in this session's batch."}), 403
+        if status not in {"Present", "Absent", "Late"}:
+            return jsonify({"error": "Status must be Present, Absent or Late."}), 400
+        clean.append((sid, status))
+    note = str(data.get("note", "")).strip()[:300]
+    now_s = lms_now().strftime("%Y-%m-%d %H:%M:%S")
+    for sid, status in clean:
+        rec = next((a for a in ATTENDANCE if _id_equal(a.get("session_id"), session_id) and _id_equal(a.get("student_id"), sid)
+                    and _id_equal(a.get("institution_id", 1), current_institution_id())), None)
+        fields = {"student_id": sid, "batch_id": batch["id"], "session_id": session_id, "date": sess.get("date"), "status": status,
+                  "source": "manual", "auto_tracked": False, "marked_by": session.get("user_name") or session.get("user_email"),
+                  "marked_by_id": session.get("user_id"), "marked_at": now_s, "note": note, "institution_id": current_institution_id()}
+        if rec:
+            rec.update(fields)
+        else:
+            fields["id"] = max([a.get("id", 0) for a in ATTENDANCE] or [0]) + 1
+            ATTENDANCE.append(fields)
+    save_entity("attendance", ATTENDANCE)
+    return jsonify({"message": "Attendance saved for %d student(s)." % len(clean), "saved": len(clean)})
+
+
+@app.route("/quick-access")
+@login_required
+def quick_access():
+    return render_template("quick_access.html")
+
+
 @app.route("/live-session/<int:session_id>")
 @login_required
 def live_session_page(session_id):
@@ -2539,6 +2738,8 @@ def live_session_page(session_id):
 @app.route("/api/live-session/<int:session_id>/join", methods=["POST"])
 @login_required
 def live_session_join(session_id):
+    if session.get("user_role") in {"admin", "trainer"}:
+        return jsonify({"ok": True, "host": True, "tracked": False})  # hosts are never attendance-tracked
     if session.get("user_role") != "student":
         return jsonify({"error":"Only students can join tracked live sessions"}), 403
     student = current_student()
@@ -2566,6 +2767,8 @@ def live_session_join(session_id):
 @app.route("/api/live-session/<int:session_id>/heartbeat", methods=["POST"])
 @login_required
 def live_session_heartbeat(session_id):
+    if session.get("user_role") in {"admin", "trainer"}:
+        return jsonify({"ok": True, "host": True, "tracked": False})  # hosts are never attendance-tracked
     if session.get("user_role") != "student":
         return jsonify({"error":"Access denied"}), 403
     student = current_student()
@@ -2604,6 +2807,8 @@ def live_session_heartbeat(session_id):
 @app.route("/api/live-session/<int:session_id>/leave", methods=["POST"])
 @login_required
 def live_session_leave(session_id):
+    if session.get("user_role") in {"admin", "trainer"}:
+        return jsonify({"ok": True, "host": True, "tracked": False})  # hosts are never attendance-tracked
     if session.get("user_role") != "student":
         return jsonify({"error":"Access denied"}), 403
     student=current_student()
@@ -2835,7 +3040,7 @@ def salaries_page():
     else:
         flash("Salary information is available only to trainers and institute admins.", "error")
         return redirect(url_for("dashboard"))
-    return render_template("salaries.html", salaries=salaries, trainers=trainers, student_view=student_view)
+    return render_template("salaries.html", salaries=salaries, trainers=trainers, student_view=student_view, razorpayx_ready=bool(razorpay_ready() and RAZORPAYX_ACCOUNT_NUMBER))
 
 
 @app.route("/api/salaries/razorpayx-payout", methods=["POST"])
@@ -3047,6 +3252,142 @@ def _to_ampm_time(clock, ampm):
     return parsed.replace(hour=hour).strftime("%I:%M %p")
 
 
+def _weeks_from(duration):
+    m = re.search(r"\d+", str(duration or ""))
+    return max(1, int(m.group())) if m else 4
+
+
+def _course_defaults(course):
+    """Trainer and start/end dates a new batch must take from its course.
+    Uses the course's own fields, else its existing batches (earliest start, latest end)."""
+    cb = [b for b in institution_filter(BATCHES) if _id_equal(b.get("course_id"), course.get("id"))]
+    cb.sort(key=lambda b: str(b.get("start_date", "")))
+    trainer_id = course.get("trainer_id") or (cb[0].get("trainer_id") if cb else None)
+    start = course.get("start_date") or next((b.get("start_date") for b in cb if b.get("start_date")), None)
+    end = course.get("end_date") or max([str(b.get("end_date")) for b in cb if b.get("end_date")] or [""]) or None
+    return {"trainer_id": trainer_id, "start_date": str(start)[:10] if start else None, "end_date": str(end)[:10] if end else None}
+
+
+def _validate_batch(payload, existing=None):
+    """Validate/normalize a batch payload in place. Returns an error message or None."""
+    merged = {**(existing or {}), **payload}
+    course = next((c for c in institution_filter(COURSES) if _id_equal(c.get("id"), merged.get("course_id"))), None)
+    if not course:
+        return "Select a valid course for this batch."
+    # The course decides the trainer and the dates (applied on create, or when the course changes).
+    defaults = _course_defaults(course)
+    use_course = bool(defaults["trainer_id"]) and (not existing or not _id_equal(existing.get("course_id"), course.get("id")))
+    if use_course:
+        if payload.get("trainer_id") not in (None, "") and not _id_equal(payload.get("trainer_id"), defaults["trainer_id"]):
+            return "This course is taught by a different trainer. The batch must use the course trainer."
+        payload["trainer_id"] = merged["trainer_id"] = defaults["trainer_id"]
+        if defaults["start_date"] and defaults["end_date"]:
+            payload["start_date"] = merged["start_date"] = defaults["start_date"]
+            if defaults["end_date"] < lms_now().date().isoformat():
+                return "This course has already ended, so a new batch cannot be created for it."
+    trainer = next((t for t in institution_filter(TRAINERS) if _id_equal(t.get("id"), merged.get("trainer_id"))), None)
+    if not trainer:
+        return "Select a valid trainer for this batch."
+    try:
+        capacity = int(str(merged.get("capacity")).strip())
+    except (TypeError, ValueError):
+        capacity = 0
+    if capacity < 1:
+        return "Batch capacity must be at least 1."
+    payload["capacity"] = capacity
+    name = str(merged.get("name", "")).strip()
+    if not name:
+        return "Batch name is required."
+    payload["name"] = name
+    if any(str(b.get("name", "")).strip().casefold() == name.casefold() and not (existing and _id_equal(b.get("id"), existing.get("id")))
+           for b in institution_filter(BATCHES)):
+        return "This batch name already exists. Please use a unique batch name."
+    try:
+        start = datetime.strptime(str(merged.get("start_date", ""))[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return "Enter a valid batch start date."
+    unchanged = existing and str(existing.get("start_date", ""))[:10] == start.isoformat()
+    course_dates = use_course and defaults["start_date"] and defaults["end_date"]
+    if start < lms_now().date() and not unchanged and not course_dates:
+        return "Batch start date cannot be in the past."
+    payload["end_date"] = defaults["end_date"] if course_dates else (start + timedelta(days=_weeks_from(course.get("duration")) * 7)).strftime("%Y-%m-%d")
+    st, et = str(payload.get("start_time", "")).strip(), str(payload.get("end_time", "")).strip()
+    payload["timing"] = f"{st} - {et}" if st and et else str(merged.get("timing") or "")  # timing is optional
+    payload.pop("start_time", None); payload.pop("end_time", None)
+    return None
+
+
+def _validate_session(payload, existing=None):
+    """Future date+time and trainer==batch trainer. Returns an error message or None."""
+    merged = {**(existing or {}), **payload}
+    changed_time = not existing or any(k in payload and str(payload[k]) != str(existing.get(k)) for k in ("date", "time"))
+    if changed_time:
+        try:
+            datetime.strptime(str(merged.get("date", ""))[:10], "%Y-%m-%d")
+        except (TypeError, ValueError):
+            return "Enter a valid session date."
+        start_at = session_start_datetime(merged)
+        if not start_at:
+            return "Enter a valid session time."
+        if start_at <= lms_now():
+            return "Session time must be in the future."
+    if not existing or any(k in payload for k in ("batch_id", "trainer_id")):
+        batch = next((b for b in institution_filter(BATCHES) if _id_equal(b.get("id"), merged.get("batch_id"))), None)
+        if not batch:
+            return "Select a valid batch for this session."
+        if not _id_equal(merged.get("trainer_id"), batch.get("trainer_id")):
+            return "Session trainer must match the batch trainer."
+    return None
+
+
+def _create_portal_login(entity, payload):
+    """Create the student/trainer login. Returns (error, default_password)."""
+    email = str(payload.get("email", "")).strip().lower()
+    if not email or "@" not in email:
+        return "A valid email is required; it is used as the login username.", None
+    role = "student" if entity == "students" else "trainer"
+    default_password = "student123" if role == "student" else "trainer123"
+    con = get_db()
+    try:
+        if con.execute("SELECT 1 FROM users WHERE lower(trim(username))=? OR lower(trim(email))=?", (email, email)).fetchone():
+            return f"A login with {email} already exists (in this or another institution). Use a different email.", None
+        con.execute("INSERT INTO users (name, username, email, password, role, institution_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (payload.get("name") or email, email, email, generate_password_hash(default_password), role, current_institution_id()))
+        con.commit()
+    except Exception:
+        con.rollback()
+        app.logger.exception("Could not create portal login for %s", email)
+        return "Could not create the portal login. Nothing was saved.", None
+    finally:
+        con.close()
+    payload["email"] = email
+    payload["portal_username"] = email
+    payload["temporary_password"] = default_password
+    return None, default_password
+
+
+def _delete_portal_login(email):
+    con = get_db()
+    try:
+        con.execute("DELETE FROM users WHERE lower(email)=? AND institution_id=?", (str(email).lower(), current_institution_id()))
+        con.commit()
+    except Exception:
+        con.rollback()
+    finally:
+        con.close()
+
+
+@app.errorhandler(Exception)
+def _json_errors(e):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        if request.path.startswith("/api/") or request.is_json:
+            return jsonify({"error": e.description or e.name}), e.code
+        return e
+    app.logger.exception("Unhandled error on %s %s", request.method, request.path)
+    return jsonify({"error": "Something went wrong on the server. Please try again."}), 500
+
+
 @app.route("/api/data/<entity>", methods=["GET", "POST"])
 @login_required
 def api_collection(entity):
@@ -3085,8 +3426,8 @@ def api_collection(entity):
             if not t:
                 return jsonify({"error":"Trainer account not found."}),404
             payload["trainer_id"] = t["id"]
-        if entity == "batches" and payload.get("trainer_id") not in {t["id"]}:
-            return jsonify({"error":"You can only create batches assigned to you"}),403
+        if not t:
+            return jsonify({"error":"Trainer account not found."}),404
         if entity == "sessions" and payload.get("trainer_id") not in {t["id"]}:
             return jsonify({"error":"You can only create sessions for your trainer account"}),403
         if entity == "assessments" and payload.get("batch_id") not in {b["id"] for b in scoped["batches"]}:
@@ -3110,16 +3451,10 @@ def api_collection(entity):
     if entity == "announcements" and payload.get("link") and not _valid_external_url(payload.get("link")):
         return jsonify({"error": "The link must start with http:// or https://"}), 400
     if entity == "batches":
-        # New batches always start with zero enrolled students; enrollment increments this count.
-        payload["enrolled"] = 0
-        course = next((c for c in institution_filter(COURSES) if c.get("id") == payload.get("course_id")), None)
-        trainer = next((t for t in institution_filter(TRAINERS) if t.get("id") == payload.get("trainer_id")), None)
-        if not course:
-            return jsonify({"error":"Select a valid course for this batch."}),400
-        if not trainer:
-            return jsonify({"error":"Select a valid trainer for this batch."}),400
-        if int(payload.get("capacity") or 0) < 1:
-            return jsonify({"error":"Batch capacity must be at least 1."}),400
+        payload["enrolled"] = 0  # new batches start empty; enrollment increments this
+        err = _validate_batch(payload)
+        if err:
+            return jsonify({"error": err}), 400
     if entity == "courses":
         name = str(payload.get("name", "")).strip()
         if not name:
@@ -3137,37 +3472,9 @@ def api_collection(entity):
         while f"{prefix}-{seq:03d}" in existing_codes: seq += 1
         payload["code"] = f"{prefix}-{seq:03d}"
     if entity == "sessions":
-        try:
-            session_date = datetime.strptime(str(payload.get("date", ""))[:10], "%Y-%m-%d").date()
-        except (TypeError, ValueError):
-            return jsonify({"error": "Enter a valid session date."}), 400
-        if session_date < lms_now().date():
-            return jsonify({"error": "Session date cannot be in the past. Choose today or a future date."}), 400
-    if entity == "batches":
-        new_name = str(payload.get("name", "")).strip()
-        if any(str(b.get("name", "")).strip().casefold() == new_name.casefold() for b in institution_filter(BATCHES)):
-            return jsonify({"error":"This batch name already exists. Please use a unique batch name."}),409
-        today = datetime.now().date()
-        try:
-            start = datetime.strptime(str(payload.get("start_date", "")), "%Y-%m-%d").date()
-            course_duration = re.search(r"\d+", str(course.get("duration", "4 Weeks")))
-            duration_weeks = max(1, int(course_duration.group())) if course_duration else 4
-            # End date is authoritative: selected course duration determines it.
-            end = start + timedelta(days=duration_weeks * 7)
-            payload["end_date"] = end.strftime("%Y-%m-%d")
-        except (ValueError, TypeError):
-            return jsonify({"error":"Enter a valid batch start date and course duration."}),400
-        if end < today:
-            return jsonify({"error":"This batch has already ended. Choose an end date today or later."}),400
-        if start < today:
-            return jsonify({"error":"Batch start date cannot be in the past."}),400
-        if end < start:
-            return jsonify({"error":"End date must be on or after start date."}),400
-        st = str(payload.get("start_time", "")).strip(); et = str(payload.get("end_time", "")).strip()
-        if st and et:
-            payload["timing"] = f"{st} - {et}"
-        elif not re.fullmatch(r"\d{1,2}:\d{2}\s*(AM|PM)\s*-\s*\d{1,2}:\d{2}\s*(AM|PM)", str(payload.get("timing", "")), re.I):
-            return jsonify({"error":"Enter a valid start and end time with AM/PM."}),400
+        err = _validate_session(payload)
+        if err:
+            return jsonify({"error": err}), 400
     payload["id"] = next_id(items)
     embedded_batch = None
     if entity == "courses" and role in {"admin", "trainer"}:
@@ -3226,6 +3533,8 @@ def api_collection(entity):
         save_entity("batches", BATCHES)
         # Keep the course record useful to older pages that inspect trainer_id.
         payload["trainer_id"] = int(embedded_batch["trainer_id"])
+        payload["start_date"] = embedded_batch["start_date"]
+        payload["end_date"] = embedded_batch["end_date"]
     if entity == "students":
         raw_course_ids = payload.get("course_ids", payload.get("course_id", []))
         if not isinstance(raw_course_ids, (list, tuple, set)):
@@ -3266,43 +3575,27 @@ def api_collection(entity):
         payload["deadline"] = payload.get("deadline") or payload.get("date", "")
         payload["questions"] = parse_assessment_questions(payload.pop("questions_text", None) or payload.get("questions", []))
         payload["passing_marks"] = float(payload.get("passing_marks") or 0)
-    items.append(payload); save_entity(entity, items)
+    if role == "admin" and entity in {"students", "trainers"}:
+        err, _pw = _create_portal_login(entity, payload)
+        if err:
+            return jsonify({"error": err}), 409 if "already exists" in err else 400
+    try:
+        items.append(payload); save_entity(entity, items)
+    except Exception:
+        if payload.get("portal_username"):
+            _delete_portal_login(payload["portal_username"])
+        items[:] = [x for x in items if x is not payload]
+        raise
     if entity == "students":
         for enrollment in payload.get("enrollments", []):
             try:
                 save_enrollment_record(current_institution_id(), payload["id"], enrollment["course_id"], enrollment.get("batch_id"), status="Active", enrolled_at=enrollment.get("enrollment_date"))
             except Exception:
                 app.logger.exception("Could not persist enrollment for newly created student %s", payload.get("id"))
-    # Institute-created student/trainer records get a portal login using a one-time default
-    # password. Self-registration continues to use the password chosen by the registrant.
-    if role == "admin" and entity in {"students", "trainers"}:
-        login_role = "student" if entity == "students" else "trainer"
-        email = str(payload.get("email", "")).strip().lower()
-        username = str(payload.get("username") or email).strip()
-        if email:
-            con = get_db()
-            try:
-                exists = con.execute(
-                    "SELECT id FROM users WHERE institution_id=? AND (lower(email)=lower(?) OR lower(username)=lower(?))",
-                    (current_institution_id(), email, username)
-                ).fetchone()
-                if not exists:
-                    default_password = "student123" if login_role == "student" else "trainer123"
-                    con.execute(
-                        "INSERT INTO users (name, username, email, password, role, institution_id) VALUES (?, ?, ?, ?, ?, ?)",
-                        (payload.get("name", username), username, email, generate_password_hash(default_password),
-                         login_role, current_institution_id())
-                    )
-                    con.commit()
-                    payload["portal_username"] = username
-                    payload["temporary_password"] = default_password
-            except Exception:
-                con.rollback()
-                # Keep the profile save, but surface the login-creation problem to the admin.
-                return jsonify({"message": "Profile created, but portal login could not be created. Check that the email/username is unique.", "item": payload}), 201
-            finally:
-                con.close()
-    return jsonify({"message": "Created successfully", "item": payload}), 201
+    msg = "Created successfully"
+    if payload.get("temporary_password"):
+        msg += f". Login username: {payload['portal_username']} | Default password: {payload['temporary_password']}"
+    return jsonify({"message": msg, "item": payload}), 201
 
 
 @app.route("/api/data/<entity>/<int:item_id>", methods=["GET", "PUT", "DELETE"])
@@ -3326,6 +3619,8 @@ def api_item(entity, item_id):
 
     if request.method == "GET":
         return jsonify(item)
+    if role == "trainer" and entity in {"students", "batches", "guardians"}:
+        return jsonify({"error": "This section is managed by the institute admin. Trainers have view-only access."}), 403
     if entity == "attendance":
         return jsonify({"error":"Attendance records are system-generated and cannot be edited or deleted manually."}),403
 
@@ -3340,13 +3635,16 @@ def api_item(entity, item_id):
         payload.pop("id", None)
         for _ui_field in ("batch_start_clock", "batch_start_ampm", "batch_end_clock", "batch_end_ampm"):
             payload.pop(_ui_field, None)
-        if entity == "sessions" and "date" in payload:
-            try:
-                session_date = datetime.strptime(str(payload.get("date", ""))[:10], "%Y-%m-%d").date()
-            except (TypeError, ValueError):
-                return jsonify({"error": "Enter a valid session date."}), 400
-            if session_date < lms_now().date():
-                return jsonify({"error": "Session date cannot be in the past. Choose today or a future date."}), 400
+        if entity == "sessions":
+            if role == "trainer" and "trainer_id" in payload and not _id_equal(payload.get("trainer_id"), (current_trainer() or {}).get("id")):
+                return jsonify({"error": "You can only schedule sessions for your own trainer account."}), 403
+            err = _validate_session(payload, item)
+            if err:
+                return jsonify({"error": err}), 400
+        if entity == "batches":
+            err = _validate_batch(payload, item)
+            if err:
+                return jsonify({"error": err}), 400
         if entity == "courses" and "duration" in payload:
             duration = str(payload.get("duration", "")).strip()
             if not re.fullmatch(r"[1-9][0-9]*\s+weeks?", duration, re.I):
@@ -3438,6 +3736,11 @@ def api_item(entity, item_id):
                 else:
                     batch={"id":next_id(BATCHES),"name":batch_name.strip(),"course_id":item.get("id"),"trainer_id":batch_fields["trainer_id"],"start_date":batch_fields["start_date"] or "","end_date":batch_fields["end_date"] or "","timing":batch_fields["timing"] or "","capacity":batch_fields["capacity"] or 0,"enrolled":0,"status":batch_fields["status"] or "Upcoming","institution_id":current_institution_id()}; BATCHES.append(batch)
                 save_entity("batches",BATCHES)
+        if role == "admin" and entity in {"students", "trainers"} and payload.get("email"):
+            payload["email"] = str(payload["email"]).strip().lower()
+            _err = _sync_portal_email(item.get("email"), payload["email"])
+            if _err:
+                return jsonify({"error": _err}), 409
         item.update(payload); save_entity(entity, items)
         if entity == "students":
             for enrollment in item.get("enrollments", []):
@@ -4261,6 +4564,19 @@ def _report_header(title, subtitle, page_width):
         ("LINEBELOW", (0, 0), (-1, 0), 1.5, colors.HexColor("#7C4DFF")),
     ]))
     return header
+
+
+@app.after_request
+def allow_embedded_meeting_and_payments(resp):
+    """Let the embedded Jitsi meeting use camera/microphone/screen share and Razorpay Checkout use the Payment API."""
+    if resp.mimetype == "text/html":
+        meet = " ".join('"https://%s"' % d for d in {"meet.jit.si", "8x8.vc", JITSI_DOMAIN})
+        resp.headers["Permissions-Policy"] = (
+            "camera=(self %s), microphone=(self %s), display-capture=(self %s), "
+            "autoplay=(self %s), fullscreen=(self %s), "
+            'payment=(self "https://checkout.razorpay.com" "https://api.razorpay.com")'
+        ) % ((meet,) * 5)
+    return resp
 
 
 @app.after_request
@@ -5297,7 +5613,6 @@ def _build_certificate_pdf(cert, disposition="attachment"):
     pdf.line(85, 62, 290, 62)
     pdf.setFillColor(colors.HexColor("#5B6470")); pdf.setFont("Helvetica", 9)
     pdf.drawCentredString(187.5, 45, "Institute Administrator")
-    pdf.line(width - 290, 62, width - 85, 62)
     pdf.drawCentredString(width - 187.5, 45, "Certificate ID: " + number)
     inst_label = portable(str(branding.get("name") or "NexGen").upper())
     inst_size = 8

@@ -22,7 +22,7 @@
     </div>
     <div class="cd-actions">
       {% if role == 'admin' %}
-        <a class="hm-btn" href="{{ url_for('course_content_page', course=course.id) }}"><i class="fa-solid fa-plus"></i> Add content</a>
+        <a class="hm-btn" href="{{ url_for('course_content_page', course=course.id) }}#addContent"><i class="fa-solid fa-plus"></i> Add / edit content</a>
         <a class="hm-btn dark" href="{{ url_for('courses_page') }}"><i class="fa-solid fa-pen"></i> Manage courses</a>
       {% elif role == 'trainer' %}
         <a class="hm-btn" href="{{ url_for('course_content_page', course=course.id) }}#addContent"><i class="fa-solid fa-plus"></i> Add / edit content</a>
